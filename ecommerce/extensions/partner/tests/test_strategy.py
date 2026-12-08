@@ -3,6 +3,7 @@ from __future__ import absolute_import
 import datetime
 
 import ddt
+import mock
 import pytz
 from django.test import RequestFactory
 from oscar.apps.partner import availability
@@ -73,3 +74,24 @@ class SelectorTests(TestCase):
         """ Verify our own DefaultStrategy is returned. """
         actual = Selector().strategy()
         self.assertIsInstance(actual, DefaultStrategy)
+
+
+class EnrollmentEndBeforeUpgradeTests(DiscoveryTestMixin, TestCase):
+    def setUp(self):
+        super(EnrollmentEndBeforeUpgradeTests, self).setUp()
+        course = CourseFactory(id='a/b/d', name='Demo Course', partner=self.partner)
+        self.seat = course.create_or_update_seat('verified', True, 10)
+        self.seat.expires = pytz.utc.localize(datetime.datetime(2999, 1, 1))
+
+    def _availability(self, enrollment_end):
+        strategy = DefaultStrategy(mock.Mock(site=self.site, user=mock.Mock(is_staff=False)))
+        with mock.patch('ecommerce.extensions.partner.strategy.get_course_info_from_catalog',
+                        return_value={'enrollment_end': enrollment_end}):
+            return strategy.availability_policy(self.seat, self.seat.stockrecords.first())
+
+    def test_unavailable_when_enrollment_ends_before_upgrade(self):
+        self.assertIsInstance(self._availability('2998-01-01T00:00:00Z'), availability.Unavailable)
+
+    def test_available_when_enrollment_ends_after_upgrade_or_unset(self):
+        self.assertIsInstance(self._availability('2999-06-01T00:00:00Z'), availability.Available)
+        self.assertIsInstance(self._availability(None), availability.Available)
